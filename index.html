@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Secret Identity Game</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+    <div class="game-container">
+        <!-- SCREEN 1: JOIN / CREATE LOBBY -->
+        <div id="join-screen" class="screen">
+            <h1>Secret Identity.</h1>
+            <p class="subtitle">A Secret Identity Game</p>
+            <input type="text" id="player-name" placeholder="Enter Your Name">
+            <input type="text" id="lobby-password" placeholder="Game Password (Lobby ID)">
+            <button id="join-btn">Enter Lobby</button>
+        </div>
+
+        <!-- SCREEN 2: LOBBY (WAITING FOR WORDS) -->
+        <div id="lobby-screen" class="screen hidden">
+            <h2 id="lobby-title">Lobby: Waiting...</h2>
+            <div id="player-list"></div>
+            
+            <div class="secret-identity-area">
+                <input type="text" id="secret-identity" placeholder="Enter your SECRET identity">
+                <button id="ready-btn">Submit & Ready</button>
+            </div>
+
+            <!-- Only visible and clickable for the Game Master/Host -->
+            <button id="start-btn" class="hidden" disabled>Start Game (Host Only)</button>
+        </div>
+
+        <!-- SCREEN 3: GAME BOARD (SHUFFLED WORDS) -->
+        <div id="game-screen" class="screen hidden">
+            <h2>The Secret Identities</h2>
+            <p id="timer-text">Memorize them! Hiding in <span id="countdown">--</span> seconds...</p>
+            <ul id="identity-list"></ul>
+            <div id="hidden-message" class="hidden">
+                <h3>The identities are now hidden!</h3>
+                <p>Take turns guessing who put which identity.</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Firebase SDKs (Using standard CDN modules) -->
+    <script type="module" src="app.js"></script>
+</body>
+</html>
