@@ -1,6 +1,6 @@
 // Import Firebase SDK modules
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-import { getDatabase, ref, set, onValue, update } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+import { getDatabase, ref, set, onValue, update, remove, onDisconnect } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
 
 // --- REPLACE THESE WITH YOUR FIREBASE CONFIG KEYS ---
 const firebaseConfig = {
@@ -21,14 +21,19 @@ const db = getDatabase(app);
 let myName = "";
 let myLobby = "";
 let isHost = false;
+let countdownInterval = null;
+let recommendedTimeGlobal = 4;
 
 // Grab screen and button elements from the HTML
 const joinScreen = document.getElementById('join-screen');
 const lobbyScreen = document.getElementById('lobby-screen');
 const gameScreen = document.getElementById('game-screen');
 const startBtn = document.getElementById('start-btn');
+const hostControls = document.getElementById('host-controls');
+const customTimerInput = document.getElementById('custom-timer');
+const recommendedTimerText = document.getElementById('recommended-timer-text');
 
-// --- STEP 1: LOBBY JOINING LOGIC ---
+// --- STEP 1: LOBBY JOINING LOGIC WITH 1-HOUR EXPIRY CHECK ---
 document.getElementById('join-btn').addEventListener('click', () => {
     myName = document.getElementById('player-name').value.trim();
     myLobby = document.getElementById('lobby-password').value.trim().toLowerCase();
@@ -39,15 +44,25 @@ document.getElementById('join-btn').addEventListener('click', () => {
 
     const lobbyRef = ref(db, `lobbies/${myLobby}`);
     
-    // Check if the lobby already exists in Firebase
     onValue(lobbyRef, (snapshot) => {
         const data = snapshot.val();
-        if (!data) {
-            // Lobby doesn't exist yet, so this player becomes the Host/Game Master
+        const oneHourInMs = 60 * 60 * 1000;
+        const currentTime = Date.now();
+
+        // Self-deletion check: Wipe old lobbies older than 1 hour
+        if (data && data.createdAt && (currentTime - data.createdAt > oneHourInMs)) {
+            remove(ref(db, `lobbies/${myLobby}`)).then(() => {
+                isHost = true;
+                createLobby();
+            });
+        } 
+        // Fresh room initialization
+        else if (!data) {
             isHost = true;
             createLobby();
-        } else {
-            // Lobby exists, join it
+        } 
+        // Existing active room join
+        else {
             joinExistingLobby(data);
         }
     }, { onlyOnce: true });
@@ -56,10 +71,13 @@ document.getElementById('join-btn').addEventListener('click', () => {
 function createLobby() {
     const updates = {};
     updates[`lobbies/${myLobby}/state`] = "waiting";
+    updates[`lobbies/${myLobby}/createdAt`] = Date.now();
     updates[`lobbies/${myLobby}/players/${myName}`] = { identity: "", ready: false, isHost: true };
     
     update(ref(db), updates).then(() => {
-        startBtn.classList.remove('hidden'); // Show start button to the host
+        startBtn.classList.remove('hidden');
+        hostControls.classList.remove('hidden'); // Reveal custom timer inputs
+        setupDisconnectHook();
         listenToLobby();
     });
 }
@@ -69,14 +87,26 @@ function joinExistingLobby(data) {
         return alert("This game has already started!");
     }
     
-    // Write player's details into the database
     set(ref(db, `lobbies/${myLobby}/players/${myName}`), {
         identity: "",
         ready: false,
         isHost: false
     }).then(() => {
+        setupDisconnectHook();
         listenToLobby();
     });
+}
+
+// --- DISCONNECT CLEANUP HOOK ---
+function setupDisconnectHook() {
+    const myPlayerRef = ref(db, `lobbies/${myLobby}/players/${myName}`);
+    
+    if (isHost) {
+        const wholeLobbyRef = ref(db, `lobbies/${myLobby}`);
+        onDisconnect(wholeLobbyRef).remove();
+    } else {
+        onDisconnect(myPlayerRef).remove();
+    }
 }
 
 // --- STEP 2: LOBBY REAL-TIME UPDATE LISTENERS ---
@@ -85,36 +115,51 @@ function listenToLobby() {
     lobbyScreen.classList.remove('hidden');
     document.getElementById('lobby-title').innerText = `Lobby: ${myLobby.toUpperCase()}`;
 
-    // Continuously listen to Firebase for player additions or state changes
     onValue(ref(db, `lobbies/${myLobby}`), (snapshot) => {
         const data = snapshot.val();
-        if (!data) return;
-
-        // 1. Render and update player statuses in real-time
-        const playerListDiv = document.getElementById('player-list');
-        playerListDiv.innerHTML = "<h3>Players Joined:</h3>";
-        let allReady = true;
-
-        Object.keys(data.players).forEach(player => {
-            const pInfo = data.players[player];
-            const statusText = pInfo.ready ? "✅ Ready" : "⏳ Typing...";
-            playerListDiv.innerHTML += `<p><span>${player} ${pInfo.isHost ? '(Host)' : ''}</span> <strong>${statusText}</strong></p>`;
-            if (!pInfo.ready) allReady = false;
-        });
-
-        // 2. Manage Start Game Button visibility and state (Only host controls this)
-        if (isHost) {
-            startBtn.disabled = !allReady;
+        
+        // Handle structural room close/wipes elegantly
+        if (!data) {
+            clearInterval(countdownInterval);
+            alert("The lobby was closed or expired.");
+            window.location.reload();
+            return;
         }
 
-        // 3. Listen for transition to "playing" game state
-        if (data.state === "playing" && gameScreen.classList.contains('hidden')) {
+        // 1. Render and update player statuses
+        if (data.players) {
+            const playerListDiv = document.getElementById('player-list');
+            playerListDiv.innerHTML = "<h3>Players Joined:</h3>";
+            let allReady = true;
+
+            const playerKeys = Object.keys(data.players);
+            playerKeys.forEach(player => {
+                const pInfo = data.players[player];
+                const statusText = pInfo.ready ? "✅ Ready" : "⏳ Typing...";
+                playerListDiv.innerHTML += `<p><span>${player} ${pInfo.isHost ? '(Host)' : ''}</span> <strong>${statusText}</strong></p>`;
+                if (!pInfo.ready) allReady = false;
+            });
+
+            // Handle the host's real-time timer calculations
+            recommendedTimeGlobal = Math.max(playerKeys.length * 2);
+            recommendedTimerText.innerText = `Recommendation: ${recommendedTimeGlobal} seconds (2s per player)`;
+            
+            if (isHost && !customTimerInput.value) {
+                customTimerInput.value = recommendedTimeGlobal;
+            }
+
+            if (isHost) startBtn.disabled = !allReady;
+        }
+
+        // 2. Room State Switching 
+        // Note: Re-setting to "playing" restarts the dynamic visual countdown UI block automatically
+        if (data.state === "playing") {
             goToGameScreen(data.shuffledIdentities, data.countdownTime);
         }
     });
 }
 
-// Player submits their secret identity and signals "Ready"
+// Player submits identity
 document.getElementById('ready-btn').addEventListener('click', () => {
     const identity = document.getElementById('secret-identity').value.trim();
     if (!identity) return alert("Please type your secret identity first!");
@@ -128,61 +173,91 @@ document.getElementById('ready-btn').addEventListener('click', () => {
     document.getElementById('ready-btn').innerText = "Waiting for Host...";
 });
 
-// Host clicks "Start Game" — collects, counts, shuffles, and starts
+// Host clicks "Start Game"
 startBtn.addEventListener('click', () => {
     onValue(ref(db, `lobbies/${myLobby}/players`), (snapshot) => {
         const players = snapshot.val();
-        const playerKeys = Object.keys(players);
         const identities = Object.values(players).map(p => p.identity);
         
-        // --- DYNAMIC SCALING TIMER ---
-        // Generates exactly 2 seconds per player in the lobby (minimum threshold of 4 seconds)
-        const calculatedTime = Math.max(playerKeys.length * 2, 4); 
+        // Grab values from custom host timer field layout element
+        let finalCountdownTime = parseInt(customTimerInput.value, 10);
+        if (isNaN(finalCountdownTime) || finalCountdownTime < 2) {
+            finalCountdownTime = recommendedTimeGlobal;
+        }
 
-        // Fisher-Yates shuffle algorithm to scramble the secret identities
+        // Shuffle logic
         for (let i = identities.length - 1; i > 0; i--) {
             const j = Math.floor(Math.random() * (i + 1));
             [identities[i], identities[j]] = [identities[j], identities[i]];
         }
 
-        // Write "playing" state, scrambled identities, and timer value directly to Firebase
         update(ref(db, `lobbies/${myLobby}`), {
             state: "playing",
             shuffledIdentities: identities,
-            countdownTime: calculatedTime 
+            countdownTime: finalCountdownTime 
         });
     }, { onlyOnce: true });
 });
 
-// --- STEP 3: GAMEPLAY SCREEN & COUNTDOWN HIDING ---
-function goToGameScreen(identities, countdownTime = 6) {
+// --- STEP 3: GAMEPLAY SCREEN & COUNTDOWN ---
+function goToGameScreen(identities, countdownTime) {
     lobbyScreen.classList.add('hidden');
     gameScreen.classList.remove('hidden');
 
+    if (isHost) {
+        document.getElementById('host-game-controls').classList.remove('hidden');
+    }
+
     const identityList = document.getElementById('identity-list');
     identityList.innerHTML = "";
-    
-    // Render our shuffled list of identities
     identities.forEach(identity => {
         identityList.innerHTML += `<li>${identity}</li>`;
     });
 
-    // Run the synchronized countdown timer
+    // Reset any old active ticking count intervals before spinning up the new count loop
+    clearInterval(countdownInterval);
+    
     let timeLeft = countdownTime;
     const countdownElement = document.getElementById('countdown');
-    countdownElement.innerText = timeLeft; 
     
-    const interval = setInterval(() => {
+    // Bring back all visual components for the timer
+    document.getElementById('identity-list').classList.remove('hidden');
+    document.getElementById('timer-text').classList.remove('hidden');
+    document.getElementById('hidden-message').classList.add('hidden');
+    countdownElement.innerText = timeLeft; 
+
+    countdownInterval = setInterval(() => {
         timeLeft--;
         countdownElement.innerText = timeLeft;
         
         if (timeLeft <= 0) {
-            clearInterval(interval);
-            
-            // Hide secret identities instantly when time reaches 0
-            identityList.classList.add('hidden');
-            document.getElementById('timer-text').classList.add('hidden');
-            document.getElementById('hidden-message').classList.remove('hidden');
+            clearInterval(countdownInterval);
+            hideIdentitiesUI();
         }
     }, 1000);
 }
+
+function hideIdentitiesUI() {
+    document.getElementById('identity-list').classList.add('hidden');
+    document.getElementById('timer-text').classList.add('hidden');
+    document.getElementById('hidden-message').classList.remove('hidden');
+}
+
+// --- STEP 4: HOST GAME CONTROLS PANEL ---
+document.getElementById('reshow-btn').addEventListener('click', () => {
+    if (!isHost) return;
+    
+    // Crucial Change: Setting the room state to something else briefly allows us to toggle 
+    // the "playing" state back on, resetting the synchronized timer globally for everyone.
+    update(ref(db, `lobbies/${myLobby}`), { state: "resetting_timer" }).then(() => {
+        update(ref(db, `lobbies/${myLobby}`), { state: "playing" });
+    });
+});
+
+document.getElementById('quit-btn').addEventListener('click', () => {
+    if (!isHost) return;
+    if (confirm("Are you sure you want to end the game and completely delete this lobby?")) {
+        clearInterval(countdownInterval);
+        remove(ref(db, `lobbies/${myLobby}`));
+    }
+});
