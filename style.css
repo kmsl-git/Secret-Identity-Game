@@ -5,8 +5,9 @@ body {
     display: flex;
     justify-content: center;
     align-items: center;
-    height: 100vh;
+    min-height: 100vh;
     margin: 0;
+    padding: 20px 0;
 }
 
 .game-container {
@@ -85,8 +86,6 @@ button:disabled {
     padding: 15px;
     border-radius: 8px;
     margin: 20px 0;
-    max-height: 180px;
-    overflow-y: auto;
 }
 
 #player-list h3 {
