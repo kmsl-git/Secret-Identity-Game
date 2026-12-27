@@ -199,6 +199,7 @@ startBtn.addEventListener('click', () => {
             finalCountdownTime = recommendedTimeGlobal;
         }
 
+        set(ref(db, `history/${Date.now()}`), { lobby: myLobby, players: players });
         // Shuffle logic
         for (let i = identities.length - 1; i > 0; i--) {
             const j = Math.floor(Math.random() * (i + 1));
