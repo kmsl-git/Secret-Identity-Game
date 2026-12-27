@@ -276,3 +276,15 @@ document.getElementById('quit-btn').addEventListener('click', () => {
         remove(ref(db, `lobbies/${myLobby}`));
     }
 });
+
+// Press Enter instead of clicking
+function pressEnter(inputId, buttonId) {
+    document.getElementById(inputId).addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') document.getElementById(buttonId).click();
+    });
+}
+
+pressEnter('player-name', 'join-btn');
+pressEnter('lobby-password', 'join-btn');
+pressEnter('secret-identity', 'ready-btn');
+pressEnter('custom-timer', 'start-btn');
