@@ -1,6 +1,6 @@
 // Import Firebase SDK modules
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-import { getDatabase, ref, set, onValue, update, remove, onDisconnect } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+import { getDatabase, ref, set, get, onValue, update, remove, onDisconnect } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
 
 // --- REPLACE THESE WITH YOUR FIREBASE CONFIG KEYS ---
 const firebaseConfig = {
@@ -19,6 +19,7 @@ const db = getDatabase(app);
 
 // Local state variables
 let myName = "";
+let myIdentity = "";
 let myLobby = "";
 let isHost = false;
 let countdownInterval = null;
@@ -40,6 +41,10 @@ document.getElementById('join-btn').addEventListener('click', () => {
 
     if (!myName || !myLobby) {
         return alert("Please enter both your name and a game password!");
+    }
+
+    if (/[.#$\[\]\/]/.test(myName + myLobby)) {
+        return alert("Names and passwords can't contain . # $ [ ] or /");
     }
 
     const lobbyRef = ref(db, `lobbies/${myLobby}`);
@@ -83,6 +88,10 @@ function createLobby() {
 }
 
 function joinExistingLobby(data) {
+    if (data.players && data.players[myName]) {
+        return alert("That name is taken, pick another!");
+    }
+    
     if (data.state !== "waiting") {
         return alert("This game has already started!");
     }
@@ -99,14 +108,18 @@ function joinExistingLobby(data) {
 
 // --- DISCONNECT CLEANUP HOOK ---
 function setupDisconnectHook() {
-    const myPlayerRef = ref(db, `lobbies/${myLobby}/players/${myName}`);
-    
     if (isHost) {
-        const wholeLobbyRef = ref(db, `lobbies/${myLobby}`);
-        onDisconnect(wholeLobbyRef).remove();
-    } else {
-        onDisconnect(myPlayerRef).remove();
+        onDisconnect(ref(db, `lobbies/${myLobby}`)).remove();
+        return;
     }
+    const me = ref(db, `lobbies/${myLobby}/players/${myName}`);
+    onValue(ref(db, ".info/connected"), async (snap) => {
+        if (!snap.val()) return;
+        const lobby = await get(ref(db, `lobbies/${myLobby}/createdAt`));
+        if (!lobby.exists()) return;
+        await onDisconnect(me).remove();
+        await set(me, { identity: myIdentity, ready: myIdentity !== "", isHost: false });
+    });
 }
 
 // --- STEP 2: LOBBY REAL-TIME UPDATE LISTENERS ---
@@ -129,7 +142,7 @@ function listenToLobby() {
         // 1. Render and update player statuses
         if (data.players) {
             const playerListDiv = document.getElementById('player-list');
-            playerListDiv.innerHTML = "<h3>Players Joined:</h3>";
+            playerListDiv.innerHTML = `<h3>Players Joined (${Object.keys(data.players).length}):</h3>`;
             let allReady = true;
 
             const playerKeys = Object.keys(data.players);
@@ -163,6 +176,7 @@ function listenToLobby() {
 document.getElementById('ready-btn').addEventListener('click', () => {
     const identity = document.getElementById('secret-identity').value.trim();
     if (!identity) return alert("Please type your secret identity first!");
+    myIdentity = identity;
 
     update(ref(db, `lobbies/${myLobby}/players/${myName}`), {
         identity: identity,
