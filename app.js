@@ -34,6 +34,21 @@ const hostControls = document.getElementById('host-controls');
 const customTimerInput = document.getElementById('custom-timer');
 const recommendedTimerText = document.getElementById('recommended-timer-text');
 
+// Press Enter instead of clicking
+console.log("Enter key code loaded");
+document.addEventListener('keydown', (e) => {
+    const buttons = {
+        'player-name': 'join-btn',
+        'lobby-password': 'join-btn',
+        'secret-identity': 'ready-btn',
+        'custom-timer': 'start-btn'
+    };
+    const buttonId = buttons[e.target.id];
+    if (e.key === 'Enter' && buttonId) {
+        document.getElementById(buttonId).click();
+    }
+});
+
 // --- STEP 1: LOBBY JOINING LOGIC WITH 1-HOUR EXPIRY CHECK ---
 document.getElementById('join-btn').addEventListener('click', () => {
     myName = document.getElementById('player-name').value.trim();
@@ -276,15 +291,3 @@ document.getElementById('quit-btn').addEventListener('click', () => {
         remove(ref(db, `lobbies/${myLobby}`));
     }
 });
-
-// Press Enter instead of clicking
-function pressEnter(inputId, buttonId) {
-    document.getElementById(inputId).addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') document.getElementById(buttonId).click();
-    });
-}
-
-pressEnter('player-name', 'join-btn');
-pressEnter('lobby-password', 'join-btn');
-pressEnter('secret-identity', 'ready-btn');
-pressEnter('custom-timer', 'start-btn');
